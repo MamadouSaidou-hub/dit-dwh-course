@@ -1,0 +1,12 @@
+dwh_course:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('DWH_DB_HOST', 'postgres-dwh') }}"
+      port: "{{ env_var('DWH_DB_PORT', '5432') | int }}"
+      user: "{{ env_var('DWH_DB_USER', 'dwh_user') }}"
+      password: "{{ env_var('DWH_DB_PASSWORD', 'dwh_pass_2024') }}"
+      dbname: "{{ env_var('DWH_DB_NAME', 'data_warehouse') }}"
+      schema: dwh
+      threads: 4

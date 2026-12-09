@@ -1,0 +1,56 @@
+version: 2
+
+sources:
+  - name: raw
+    schema: raw
+    description: "Raw data loaded from OLTP source by Airflow extract_load DAG"
+    tables:
+      - name: products
+        description: "Product catalog from source"
+        columns:
+          - name: product_id
+            tests:
+              - unique
+              - not_null
+
+      - name: stores
+        description: "Store locations from source"
+        columns:
+          - name: store_id
+            tests:
+              - unique
+              - not_null
+
+      - name: customers
+        description: "Customer registry from source"
+        columns:
+          - name: customer_id
+            tests:
+              - unique
+              - not_null
+
+      - name: sales
+        description: "Sales transactions from source"
+        columns:
+          - name: sale_id
+            tests:
+              - unique
+              - not_null
+          - name: product_id
+            tests:
+              - not_null
+              - relationships:
+                  to: source('raw', 'products')
+                  field: product_id
+          - name: store_id
+            tests:
+              - not_null
+              - relationships:
+                  to: source('raw', 'stores')
+                  field: store_id
+          - name: customer_id
+            tests:
+              - not_null
+              - relationships:
+                  to: source('raw', 'customers')
+                  field: customer_id

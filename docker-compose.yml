@@ -1,0 +1,269 @@
+# ============================================
+# DWH Course - Full Data Warehouse Stack
+# ============================================
+# Service              Port     URL
+# ─────────────────────────────────────────
+# postgres-source      5432     localhost:5432
+# postgres-dwh         5433     localhost:5433
+# Airflow UI           8080     http://localhost:8080
+# Metabase             3030     http://localhost:3030
+# Jupyter              8888     http://localhost:8888
+# Adminer              8081     http://localhost:8081
+# ============================================
+#
+# All images are pinned to exact tags to guarantee the same
+# behaviour on every student laptop. Memory limits are sized for
+# an 8 GB machine running the whole stack.
+# ============================================
+
+x-common-pg: &pg-common
+  image: postgres:16.4-alpine
+  restart: unless-stopped
+  mem_limit: 512m
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+    interval: 10s
+    timeout: 5s
+    retries: 10
+    start_period: 20s
+
+services:
+
+  # ──────────────────────────────────────────
+  # 1. SOURCE DATABASE (OLTP)
+  # ──────────────────────────────────────────
+  postgres-source:
+    <<: *pg-common
+    container_name: pg-source
+    environment:
+      POSTGRES_USER: ${SOURCE_DB_USER}
+      POSTGRES_PASSWORD: ${SOURCE_DB_PASSWORD}
+      POSTGRES_DB: ${SOURCE_DB_NAME}
+    ports:
+      - "${SOURCE_DB_PORT}:5432"
+    volumes:
+      - pg_source_data:/var/lib/postgresql/data
+      - ./source-db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+      - ./source-db/seed_data:/seed_data:ro
+    networks:
+      - dwh-network
+
+  # ──────────────────────────────────────────
+  # 2. DATA WAREHOUSE DATABASE (OLAP)
+  # ──────────────────────────────────────────
+  postgres-dwh:
+    <<: *pg-common
+    container_name: pg-dwh
+    environment:
+      POSTGRES_USER: ${DWH_DB_USER}
+      POSTGRES_PASSWORD: ${DWH_DB_PASSWORD}
+      POSTGRES_DB: ${DWH_DB_NAME}
+    ports:
+      - "${DWH_DB_PORT}:5432"
+    volumes:
+      - pg_dwh_data:/var/lib/postgresql/data
+      - ./dwh-db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    networks:
+      - dwh-network
+
+  # ──────────────────────────────────────────
+  # 3. AIRFLOW METADATA DB
+  # ──────────────────────────────────────────
+  postgres-airflow:
+    <<: *pg-common
+    container_name: pg-airflow
+    mem_limit: 384m
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow_pass_2024
+      POSTGRES_DB: airflow
+    volumes:
+      - pg_airflow_data:/var/lib/postgresql/data
+    networks:
+      - dwh-network
+
+  # ──────────────────────────────────────────
+  # 4. AIRFLOW (Standalone - LocalExecutor)
+  # ──────────────────────────────────────────
+  airflow:
+    build:
+      context: ./airflow
+      dockerfile: Dockerfile
+    container_name: airflow
+    restart: unless-stopped
+    mem_limit: 2g
+    depends_on:
+      postgres-airflow:
+        condition: service_healthy
+      postgres-source:
+        condition: service_healthy
+      postgres-dwh:
+        condition: service_healthy
+    environment:
+      AIRFLOW__CORE__EXECUTOR: ${AIRFLOW__CORE__EXECUTOR}
+      AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW__CORE__FERNET_KEY}
+      AIRFLOW__CORE__LOAD_EXAMPLES: ${AIRFLOW__CORE__LOAD_EXAMPLES}
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: ${AIRFLOW__DATABASE__SQL_ALCHEMY_CONN}
+      AIRFLOW__WEBSERVER__SECRET_KEY: dwh-course-secret-key-2024
+      AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER}
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
+      SOURCE_DB_USER: ${SOURCE_DB_USER}
+      SOURCE_DB_PASSWORD: ${SOURCE_DB_PASSWORD}
+      SOURCE_DB_NAME: ${SOURCE_DB_NAME}
+      DWH_DB_USER: ${DWH_DB_USER}
+      DWH_DB_PASSWORD: ${DWH_DB_PASSWORD}
+      DWH_DB_NAME: ${DWH_DB_NAME}
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - ./dbt:/opt/dbt
+      - airflow_logs:/opt/airflow/logs
+    networks:
+      - dwh-network
+    entrypoint: ["/bin/bash", "-c"]
+    command: ["/opt/airflow/scripts/init-airflow.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+
+  # ──────────────────────────────────────────
+  # 5. DBT (run on-demand via Airflow or CLI)
+  # ──────────────────────────────────────────
+  dbt:
+    build:
+      context: ./dbt
+      dockerfile: Dockerfile
+    container_name: dbt
+    restart: unless-stopped
+    mem_limit: 512m
+    depends_on:
+      postgres-dwh:
+        condition: service_healthy
+    environment:
+      DBT_PROFILES_DIR: /opt/dbt
+      DWH_DB_HOST: postgres-dwh
+      DWH_DB_PORT: "5432"
+      DWH_DB_USER: ${DWH_DB_USER}
+      DWH_DB_PASSWORD: ${DWH_DB_PASSWORD}
+      DWH_DB_NAME: ${DWH_DB_NAME}
+    volumes:
+      - ./dbt:/opt/dbt
+    networks:
+      - dwh-network
+    command: ["tail", "-f", "/dev/null"]
+
+  # ──────────────────────────────────────────
+  # 6. METABASE (Dashboarding)
+  # ──────────────────────────────────────────
+  postgres-metabase:
+    <<: *pg-common
+    container_name: pg-metabase
+    mem_limit: 384m
+    environment:
+      POSTGRES_USER: metabase
+      POSTGRES_PASSWORD: metabase_pass_2024
+      POSTGRES_DB: metabase
+    volumes:
+      - pg_metabase_data:/var/lib/postgresql/data
+    networks:
+      - dwh-network
+
+  metabase:
+    image: metabase/metabase:v0.50.17
+    container_name: metabase
+    restart: unless-stopped
+    mem_limit: 1536m
+    depends_on:
+      postgres-metabase:
+        condition: service_healthy
+      postgres-dwh:
+        condition: service_healthy
+    environment:
+      MB_DB_TYPE: ${MB_DB_TYPE}
+      MB_DB_DBNAME: ${MB_DB_DBNAME}
+      MB_DB_PORT: ${MB_DB_PORT}
+      MB_DB_USER: ${MB_DB_USER}
+      MB_DB_PASS: ${MB_DB_PASS}
+      MB_DB_HOST: ${MB_DB_HOST}
+      JAVA_OPTS: "-Xmx1g"
+    ports:
+      - "3030:3000"
+    networks:
+      - dwh-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 120s
+
+  # ──────────────────────────────────────────
+  # 7. JUPYTER NOTEBOOK
+  # ──────────────────────────────────────────
+  jupyter:
+    image: jupyter/scipy-notebook:python-3.11
+    container_name: jupyter
+    restart: unless-stopped
+    mem_limit: 1g
+    depends_on:
+      postgres-source:
+        condition: service_healthy
+      postgres-dwh:
+        condition: service_healthy
+    environment:
+      JUPYTER_TOKEN: ${JUPYTER_TOKEN}
+      SOURCE_DB_HOST: postgres-source
+      SOURCE_DB_PORT: "5432"
+      SOURCE_DB_USER: ${SOURCE_DB_USER}
+      SOURCE_DB_PASSWORD: ${SOURCE_DB_PASSWORD}
+      SOURCE_DB_NAME: ${SOURCE_DB_NAME}
+      DWH_DB_HOST: postgres-dwh
+      DWH_DB_PORT: "5432"
+      DWH_DB_USER: ${DWH_DB_USER}
+      DWH_DB_PASSWORD: ${DWH_DB_PASSWORD}
+      DWH_DB_NAME: ${DWH_DB_NAME}
+    ports:
+      - "8888:8888"
+    volumes:
+      - ./notebooks:/home/jovyan/work
+      - ./source-db/seed_data:/home/jovyan/data:ro
+    networks:
+      - dwh-network
+    command: >
+      bash -c "
+        pip install -q psycopg2-binary sqlalchemy pandas matplotlib &&
+        exec start-notebook.sh --NotebookApp.token=\"${JUPYTER_TOKEN}\"
+      "
+    user: jovyan
+
+  # ──────────────────────────────────────────
+  # 8. ADMINER (SQL Client)
+  # ──────────────────────────────────────────
+  adminer:
+    image: adminer:4.8.1
+    container_name: adminer
+    restart: unless-stopped
+    mem_limit: 128m
+    ports:
+      - "8081:8080"
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres-dwh
+      ADMINER_DESIGN: dracula
+    networks:
+      - dwh-network
+
+networks:
+  dwh-network:
+    driver: bridge
+    name: dwh-network
+
+volumes:
+  pg_source_data:
+  pg_dwh_data:
+  pg_airflow_data:
+  pg_metabase_data:
+  airflow_logs:
