@@ -28,16 +28,44 @@ Si `make` n'est pas dispo, toutes les commandes `make X` ont leur équivalent `d
 ## Démarrage rapide
 
 ```bash
-# 1. Démarrer toute la stack (build inclus, ~3-5 min la première fois)
+# 0. Cloner le repo
+git clone https://github.com/MamadouSaidou-hub/dit-dwh-course
+cd dit-dwh-course
+
+# 1. Copier le template d'environnement
+cp .env.example .env
+
+# 2. Générer une Fernet key pour Airflow (OBLIGATOIRE)
+#    Linux/Mac/Git Bash :
+docker run --rm python:3.11-slim bash -c \
+  "pip install -q cryptography && python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'"
+#    → Copier la sortie (ex: "koe4XpSpR7CktesK5R0VkAF9JcOLfmt29aTDtfTvAyQ=")
+#    → Ouvrir .env et remplacer la ligne AIRFLOW__CORE__FERNET_KEY=REMPLACE_ME_... par la clé obtenue
+
+# 3. Démarrer toute la stack (build inclus, ~3-5 min la première fois)
 make up
 
-# 2. Vérifier que la source a bien les données de démo
+# 4. Vérifier que la source a bien les données de démo
 make seed
 
-# 3. Lancer la pipeline complète (extract puis dbt)
+# 5. Lancer la pipeline complète (extract puis dbt)
 make pipeline
 
-# 4. Explorer dans Metabase, Jupyter, Adminer
+# 6. Explorer dans Metabase, Jupyter, Adminer
+```
+
+### Pourquoi une Fernet key ?
+
+Airflow chiffre les mots de passe des connexions (celles vers `postgres-source` et `postgres-dwh` créées par `init-airflow.sh`) avec cette clé. Si tu la régénères après coup, les connexions existantes deviennent illisibles — fais-la une bonne fois au départ et garde-la dans ton `.env` local.
+
+**Windows sans Docker en Bash ?** Depuis PowerShell :
+```powershell
+docker run --rm python:3.11-slim python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+(sans `pip install` car l'image slim ne l'a pas → fallback :)
+```powershell
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# si Python local a déjà cryptography installé
 ```
 
 ## Services exposés
